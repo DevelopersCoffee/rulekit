@@ -1,7 +1,7 @@
+use crate::disk_persist::{read_text_file, write_text_file};
 use crate::error::{Result, RulekitError};
 use crate::model::Rule;
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// In-memory rule store with optional JSON file persistence.
@@ -30,12 +30,11 @@ impl RuleStore {
         let path = path.as_ref().to_path_buf();
         let mut store = Self::with_file_path(path.clone());
         if path.exists() {
-            let data = fs::read_to_string(&path).map_err(|e| RulekitError::StoreError {
-                message: e.to_string(),
-            })?;
-            let rules: Vec<Rule> = serde_json::from_str(&data).map_err(|e| RulekitError::StoreError {
-                message: e.to_string(),
-            })?;
+            let data = read_text_file(&path)?;
+            let rules: Vec<Rule> =
+                serde_json::from_str(&data).map_err(|e| RulekitError::StoreError {
+                    message: e.to_string(),
+                })?;
             for rule in rules {
                 rule.validate_schema()?;
                 store.rules.insert(rule.id.clone(), rule);
@@ -52,17 +51,7 @@ impl RuleStore {
         let data = serde_json::to_string_pretty(&rules).map_err(|e| RulekitError::StoreError {
             message: e.to_string(),
         })?;
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).map_err(|e| RulekitError::StoreError {
-                    message: e.to_string(),
-                })?;
-            }
-        }
-        fs::write(path, data).map_err(|e| RulekitError::StoreError {
-            message: e.to_string(),
-        })?;
-        Ok(())
+        write_text_file(path, &data)
     }
 
     pub fn upsert(&mut self, rule: Rule) -> Result<()> {
@@ -80,9 +69,12 @@ impl RuleStore {
     }
 
     pub fn remove(&mut self, rule_id: &str) -> Result<Rule> {
-        let rule = self.rules.remove(rule_id).ok_or_else(|| RulekitError::RuleNotFound {
-            rule_id: rule_id.to_string(),
-        })?;
+        let rule = self
+            .rules
+            .remove(rule_id)
+            .ok_or_else(|| RulekitError::RuleNotFound {
+                rule_id: rule_id.to_string(),
+            })?;
         self.persist()?;
         Ok(rule)
     }

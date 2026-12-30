@@ -1,9 +1,9 @@
+use crate::disk_persist::{read_text_file, write_text_file};
 use crate::error::{Result, RulekitError};
 use crate::model::{ProposalStatus, Rule, RuleProposal};
 use crate::plugin::PluginRegistry;
 use crate::store::RuleStore;
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Proposal workflow: propose → approve → durable active rule in [`RuleStore`].
@@ -32,9 +32,7 @@ impl ProposalStore {
         let path = path.as_ref().to_path_buf();
         let mut store = Self::with_file_path(path.clone());
         if path.exists() {
-            let data = fs::read_to_string(&path).map_err(|e| RulekitError::StoreError {
-                message: e.to_string(),
-            })?;
+            let data = read_text_file(&path)?;
             let proposals: Vec<RuleProposal> =
                 serde_json::from_str(&data).map_err(|e| RulekitError::StoreError {
                     message: e.to_string(),
@@ -52,20 +50,11 @@ impl ProposalStore {
             return Ok(());
         };
         let proposals: Vec<&RuleProposal> = self.proposals.values().collect();
-        let data = serde_json::to_string_pretty(&proposals).map_err(|e| RulekitError::StoreError {
-            message: e.to_string(),
-        })?;
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).map_err(|e| RulekitError::StoreError {
-                    message: e.to_string(),
-                })?;
-            }
-        }
-        fs::write(path, data).map_err(|e| RulekitError::StoreError {
-            message: e.to_string(),
-        })?;
-        Ok(())
+        let data =
+            serde_json::to_string_pretty(&proposals).map_err(|e| RulekitError::StoreError {
+                message: e.to_string(),
+            })?;
+        write_text_file(path, &data)
     }
 
     pub fn propose(&mut self, rule: Rule, registry: &PluginRegistry) -> Result<RuleProposal> {
@@ -88,11 +77,12 @@ impl ProposalStore {
     }
 
     pub fn reject(&mut self, proposal_id: &str) -> Result<RuleProposal> {
-        let proposal = self.proposals.get_mut(proposal_id).ok_or_else(|| {
-            RulekitError::ProposalNotFound {
-                proposal_id: proposal_id.to_string(),
-            }
-        })?;
+        let proposal =
+            self.proposals
+                .get_mut(proposal_id)
+                .ok_or_else(|| RulekitError::ProposalNotFound {
+                    proposal_id: proposal_id.to_string(),
+                })?;
         if proposal.status != ProposalStatus::Proposed {
             return Err(RulekitError::InvalidProposalState {
                 message: format!("cannot reject proposal in state {:?}", proposal.status),
@@ -105,16 +95,13 @@ impl ProposalStore {
     }
 
     /// Approve a proposal and persist the rule into the active store.
-    pub fn approve(
-        &mut self,
-        proposal_id: &str,
-        active_store: &mut RuleStore,
-    ) -> Result<Rule> {
-        let proposal = self.proposals.get_mut(proposal_id).ok_or_else(|| {
-            RulekitError::ProposalNotFound {
-                proposal_id: proposal_id.to_string(),
-            }
-        })?;
+    pub fn approve(&mut self, proposal_id: &str, active_store: &mut RuleStore) -> Result<Rule> {
+        let proposal =
+            self.proposals
+                .get_mut(proposal_id)
+                .ok_or_else(|| RulekitError::ProposalNotFound {
+                    proposal_id: proposal_id.to_string(),
+                })?;
         if proposal.status != ProposalStatus::Proposed {
             return Err(RulekitError::InvalidProposalState {
                 message: format!("cannot approve proposal in state {:?}", proposal.status),
